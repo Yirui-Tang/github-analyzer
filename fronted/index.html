@@ -1,0 +1,1953 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<title>GitMentor 开源仓库智能解析</title>
+<script src="https://cdn.jsdelivr.net/npm/graphlib@2.1.8/dist/graphlib.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"></script>
+<style>
+body{max-width:95%;margin:40px auto;font-size:32px;}
+h1{margin-bottom:30px;}
+.wrap{display:flex;gap:12px;align-items:center;}
+#giturl{flex:1;padding:16px;font-size:28px;border:2px solid #333;border-radius:4px;}
+button{padding:16px 40px;background:#2563eb;color:#fff;border:none;font-size:28px;border-radius:4px;cursor:pointer;}
+button:disabled{background:#94b3ec;}
+#result{margin-top:40px;padding:25px;border:1px solid #eee;border-radius:8px;line-height:1.8;font-size:22px;}
+.loading{color:#2563eb;margin-top:20px;display:none;}
+
+/* 树形目录 */
+.tree ul { padding-left: 24px; margin: 0; list-style: none; }
+.tree li { position: relative; padding-left: 28px; margin: 4px 0; font-size: 18px; line-height: 1.6; }
+.tree li::before { content: ''; position: absolute; left: 0; top: 14px; width: 18px; height: 1px; background-color: #bbb; }
+.tree li::after { content: ''; position: absolute; left: 0; top: 0; width: 1px; height: 100%; background-color: #bbb; }
+.tree li:last-child::after { height: 14px; }
+.tree > ul > li::after, .tree > ul > li::before { display: none; }
+.tree > ul > li { padding-left: 0; }
+.tree-icon { margin-right: 6px; }
+.tree .file-item { margin: 2px 0; }
+.tree .file-row {
+    display: inline-flex;
+    align-items: center;
+    color: #555;
+    cursor: pointer;
+    border-radius: 4px;
+    padding: 3px 6px;
+    margin-left: -4px;
+}
+.tree .file-row:hover { color: #2563eb; background: #eff6ff; }
+.tree .file-row.active { color: #2563eb; font-weight: bold; background: #dbeafe; }
+.tree .file-detail-box {
+    display: none;
+    margin: 4px 0 8px 26px;
+    padding: 10px 14px;
+    border: 1px solid #93c5fd;
+    border-radius: 6px;
+    font-size: 15px;
+    background: #f0f9ff;
+    line-height: 1.6;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.08);
+}
+.tree .file-detail-box.open { display: block; }
+.tree .file-detail-box h5 { margin: 0 0 6px; font-size: 16px; color: #1e40af; }
+.tree .file-detail-content { white-space: pre-wrap; word-wrap: break-word; font-size: 14px; color: #334155; }
+.tree .folder { color: #2c7fb8; cursor: pointer; font-weight: bold; user-select: none; }
+.tree .folder:hover { color: #1a5f8a; }
+.tree .children {
+    margin-left: 8px;
+    overflow: hidden;
+    max-height: 8000px;
+    opacity: 1;
+    transition: max-height 0.35s ease, opacity 0.3s ease;
+}
+.tree .children.collapsed {
+    max-height: 0;
+    opacity: 0;
+}
+.core-tree-box { margin: 10px 0; padding: 10px; border: 1px solid #eee; border-radius: 4px; }
+.folder-guide-box {
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    background: #f0f9ff;
+    min-height: 52px;
+}
+.folder-guide-box.empty { color: #64748b; font-size: 15px; }
+.folder-guide-box h5 { margin: 0 0 8px; font-size: 17px; color: #1e40af; }
+.folder-guide-meta { font-size: 13px; color: #64748b; margin-bottom: 8px; }
+.folder-guide-content { white-space: pre-wrap; word-wrap: break-word; font-size: 14px; color: #334155; line-height: 1.75; }
+.tree .folder.active { background: #eff6ff; border-radius: 4px; }
+
+/* 知识图谱 */
+.graph-box {
+    margin-bottom: 16px;
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fafbfc;
+}
+.graph-box h4 { margin: 0 0 10px; font-size: 22px; color: #1e293b; }
+#knowledge-graph-root {
+    width: 100%;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #fff;
+    overflow: hidden;
+    position: relative;
+}
+.graph-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f8fafc;
+    flex-wrap: wrap;
+}
+.graph-toolbar button {
+    padding: 4px 12px;
+    font-size: 14px;
+    background: #e2e8f0;
+    color: #334155;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.graph-toolbar button:hover { background: #cbd5e1; }
+.graph-hint { font-size: 12px; color: #94a3b8; margin-left: 4px; }
+.graph-svg-wrap {
+    position: relative;
+    width: 100%;
+    height: 520px;
+}
+.graph-svg-wrap svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+    user-select: none;
+}
+.graph-svg-wrap svg.panning { cursor: grabbing; }
+.graph-node { cursor: grab; }
+.graph-node.dragging { cursor: grabbing; }
+.graph-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 10px;
+    font-size: 13px;
+    color: #64748b;
+}
+.graph-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.graph-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+.graph-loading { color: #2563eb; font-size: 16px; padding: 20px; text-align: center; }
+.graph-verify-box {
+    padding: 8px 10px;
+    font-size: 13px;
+    color: #475569;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f1f5f9;
+    line-height: 1.6;
+}
+.graph-verify-box.ok { color: #047857; }
+.graph-verify-box.warn { color: #b45309; }
+.graph-node-label { font-size: 11px; fill: #334155; pointer-events: none; }
+.graph-tooltip {
+    position: absolute;
+    display: none;
+    padding: 6px 10px;
+    background: rgba(15, 23, 42, 0.9);
+    color: #fff;
+    font-size: 12px;
+    border-radius: 4px;
+    pointer-events: none;
+    z-index: 10;
+    max-width: 220px;
+}
+
+/* PageRank Top3 核心代码 */
+.top3-core-box {
+    margin: 0 0 16px;
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+}
+.top3-core-box h4 { margin: 0 0 12px; font-size: 22px; color: #1e293b; }
+.top3-core-hint { font-size: 14px; color: #64748b; margin: 0 0 12px; }
+.top3-core-card {
+    margin-bottom: 16px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #fafbfc;
+}
+.top3-core-card:last-child { margin-bottom: 0; }
+.top3-core-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+    flex-wrap: wrap;
+}
+.top3-core-rank {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 28px;
+    padding: 0 8px;
+    background: #dc2626;
+    color: #fff;
+    font-size: 13px;
+    font-weight: bold;
+    border-radius: 6px;
+}
+.top3-core-path { font-size: 14px; color: #334155; word-break: break-all; }
+.top3-core-score { font-size: 12px; color: #64748b; margin-left: auto; }
+.top3-core-body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    min-height: 120px;
+}
+@media (max-width: 900px) {
+    .top3-core-body { grid-template-columns: 1fr; }
+}
+.top3-core-panel {
+    padding: 12px 14px;
+    overflow: auto;
+    max-height: 420px;
+}
+.top3-core-panel + .top3-core-panel { border-left: 1px solid #e2e8f0; }
+@media (max-width: 900px) {
+    .top3-core-panel + .top3-core-panel { border-left: none; border-top: 1px solid #e2e8f0; }
+}
+.top3-core-panel h5 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    color: #1e40af;
+    position: sticky;
+    top: 0;
+    background: inherit;
+    padding-bottom: 4px;
+}
+.top3-core-code {
+    margin: 0;
+    font-family: Consolas, Monaco, 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    color: #1e293b;
+    white-space: pre;
+    tab-size: 4;
+}
+.top3-core-code .ln {
+    display: inline-block;
+    width: 2.5em;
+    margin-right: 0.8em;
+    color: #94a3b8;
+    text-align: right;
+    user-select: none;
+}
+.top3-core-explain {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.75;
+    color: #334155;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+.top3-core-empty { color: #64748b; font-size: 15px; padding: 16px; text-align: center; }
+
+/* AI 粘贴代码解释 */
+.ai-box { margin: 10px 0; padding: 16px; border: 1px solid #ddd; border-radius: 8px; background: #f8fafc; }
+.ai-input-wrap { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+#paste-code { width: 100%; min-height: 160px; padding: 12px 16px; font-size: 15px; font-family: Consolas, Monaco, monospace; border: 2px solid #ccc; border-radius: 6px; box-sizing: border-box; resize: vertical; }
+#question { flex: 1; padding: 12px 16px; font-size: 18px; border: 2px solid #ccc; border-radius: 6px; }
+.ai-question-row { display: flex; gap: 10px; align-items: center; }
+.ai-btn { padding: 12px 28px; background: #059669; color: #fff; border: none; font-size: 20px; border-radius: 6px; cursor: pointer; }
+.ai-btn:disabled { background: #9ca3af; cursor: not-allowed; }
+#answer { margin-top: 16px; padding: 14px; background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 18px; line-height: 1.7; white-space: pre-wrap; word-wrap: break-word; min-height: 48px; color: #333; }
+#answer.loading { color: #2563eb; }
+
+/* 开发流程与代码规范 */
+.dev-spec-box { margin: 10px 0; padding: 16px; border: 1px solid #ddd; border-radius: 8px; background: #fffbeb; }
+.dev-spec-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.dev-spec-header h4 { margin: 0; }
+.dev-spec-refresh-btn { padding: 8px 18px; background: #d97706; color: #fff; border: none; font-size: 15px; border-radius: 6px; cursor: pointer; }
+.dev-spec-refresh-btn:disabled { background: #9ca3af; cursor: not-allowed; }
+.dev-spec-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+.dev-spec-tab { padding: 8px 16px; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 6px; cursor: pointer; font-size: 15px; color: #92400e; }
+.dev-spec-tab.active { background: #f59e0b; color: #fff; border-color: #d97706; font-weight: 600; }
+.dev-spec-panel { display: none; }
+.dev-spec-panel.active { display: block; }
+.dev-spec-content { padding: 14px; background: #fff; border: 1px solid #fde68a; border-radius: 6px; font-size: 16px; line-height: 1.75; white-space: pre-wrap; word-wrap: break-word; color: #333; min-height: 80px; }
+.dev-spec-content.loading { color: #d97706; }
+
+/* 新手贡献任务 */
+.contrib-box { margin: 10px 0; padding: 16px; border: 1px solid #ddd; border-radius: 8px; background: #f0fdf4; }
+.contrib-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.contrib-header h4 { margin: 0; }
+.contrib-refresh-btn { padding: 8px 18px; background: #16a34a; color: #fff; border: none; font-size: 15px; border-radius: 6px; cursor: pointer; }
+.contrib-refresh-btn:disabled { background: #9ca3af; cursor: not-allowed; }
+.contrib-content { padding: 14px; background: #fff; border: 1px solid #bbf7d0; border-radius: 6px; font-size: 16px; line-height: 1.75; white-space: pre-wrap; word-wrap: break-word; color: #333; min-height: 48px; }
+.contrib-content.loading { color: #16a34a; }
+
+</style>
+</head>
+<body>
+<h1>GitMentor 开源仓库智能解析</h1>
+<div class="wrap">
+    <input id="giturl" placeholder="粘贴完整GitHub项目地址">
+    <button onclick="startAnalyze()">一键解析</button>
+</div>
+<div class="loading" id="loadtip">正在解析项目数据，请等待……</div>
+<div id="result"></div>
+
+<script>
+let currentRepoUrl = '';
+let currentCoreFiles = [];
+let lastPagerankTop = [];
+let devSpecLoading = false;
+let activeFileDetail = null;
+let activeFolderPath = null;
+const API_BASE = window.location.origin;
+const fileDetailCache = {};
+const folderDetailCache = {};
+
+function normalizeRepoUrl(url) {
+    const m = url.trim().match(/github\.com\/([^/]+)\/([^/?#]+)/i);
+    if (!m) return url.trim();
+    const repo = m[2].replace(/\.git$/i, '');
+    return `https://github.com/${m[1]}/${repo}`;
+}
+
+function buildTreeFromPaths(paths) {
+    const root = {};
+    for (const raw of paths) {
+        if (typeof raw !== 'string') continue;
+        const path = raw.trim();
+        if (!path || path.includes(',')) continue;
+        const parts = path.split('/');
+        let current = root;
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i];
+            if (!part) continue;
+            const isFile = i === parts.length - 1;
+            if (!current[part]) {
+                current[part] = { type: isFile ? 'file' : 'folder', children: {} };
+            } else if (!isFile && current[part].type === 'file') {
+                current[part].type = 'folder';
+            }
+            current = current[part].children;
+        }
+    }
+    return root;
+}
+
+function normalizeTreeData(data) {
+    if (data.tree && typeof data.tree === 'object' && !Array.isArray(data.tree) && Object.keys(data.tree).length) {
+        return data.tree;
+    }
+    const paths = Array.isArray(data.core_files) ? data.core_files : [];
+    if (paths.length) return buildTreeFromPaths(paths);
+    return {};
+}
+
+function collectFilePaths(tree, basePath = '') {
+    const paths = [];
+    if (!tree || typeof tree !== 'object') return paths;
+    Object.keys(tree).forEach(key => {
+        const item = tree[key];
+        const path = basePath ? `${basePath}/${key}` : key;
+        if (item?.type === 'file') paths.push(path);
+        else if (item?.children) paths.push(...collectFilePaths(item.children, path));
+    });
+    return paths;
+}
+
+function createTreeElement(node, basePath = '') {
+    const wrap = document.createElement('div');
+    wrap.className = 'tree';
+    const ul = document.createElement('ul');
+    const keys = Object.keys(node).sort();
+
+    for (const key of keys) {
+        const item = node[key];
+        const li = document.createElement('li');
+        const icon = document.createElement('span');
+        icon.className = 'tree-icon';
+
+        if (item.type === 'folder') {
+            const childPath = basePath ? `${basePath}/${key}` : key;
+            li.className = 'folder';
+            li.dataset.path = childPath;
+            icon.textContent = '📂';
+            li.appendChild(icon);
+            li.appendChild(document.createTextNode(key));
+            const childrenDiv = document.createElement('div');
+            childrenDiv.className = 'children';
+            const childTree = createTreeElement(item.children || {}, childPath);
+            if (childTree) childrenDiv.appendChild(childTree);
+            li.appendChild(childrenDiv);
+            li.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleFolder(e);
+                loadFolderGuide(childPath, key, li);
+            });
+        } else if (item.type === 'file') {
+            const fullPath = basePath ? `${basePath}/${key}` : key;
+            li.className = 'file-item';
+            li.dataset.path = fullPath;
+
+            const fileRow = document.createElement('div');
+            fileRow.className = 'file-row';
+            icon.textContent = '📄';
+            fileRow.appendChild(icon);
+            fileRow.appendChild(document.createTextNode(key));
+            fileRow.title = '点击查看功能说明，再次点击收起';
+
+            const detailBox = document.createElement('div');
+            detailBox.className = 'file-detail-box';
+
+            li.appendChild(fileRow);
+            li.appendChild(detailBox);
+
+            fileRow.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleFileInfo(fullPath, key, fileRow, detailBox);
+            });
+        } else {
+            continue;
+        }
+        ul.appendChild(li);
+    }
+
+    if (!ul.children.length) return null;
+    wrap.appendChild(ul);
+    return wrap;
+}
+
+function toggleFolder(event) {
+    event.stopPropagation();
+    const li = event.currentTarget;
+    const childrenDiv = li.querySelector(':scope > .children');
+    if (!childrenDiv) return;
+    childrenDiv.classList.toggle('collapsed');
+    const icon = li.querySelector('.tree-icon');
+    if (icon) {
+        icon.textContent = childrenDiv.classList.contains('collapsed') ? '📁' : '📂';
+    }
+}
+
+function closeAllFileDetails() {
+    document.querySelectorAll('.tree .file-row.active').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.tree .file-detail-box.open').forEach(box => {
+        box.classList.remove('open');
+        box.innerHTML = '';
+    });
+    activeFileDetail = null;
+}
+
+function clearActiveFolder() {
+    document.querySelectorAll('.tree .folder.active').forEach(el => el.classList.remove('active'));
+    activeFolderPath = null;
+}
+
+function renderFolderGuide(folderPath, folderName, data, fileCount) {
+    const box = document.getElementById('folder-guide-root');
+    if (!box) return;
+    box.className = 'folder-guide-box';
+    const desc = (data.description || '暂无文件夹说明').trim();
+    box.innerHTML = `
+        <h5>📂 ${folderName}</h5>
+        <div class="folder-guide-meta">路径：${folderPath}${fileCount != null ? ` · 含 ${fileCount} 个文件` : ''}</div>
+        <div class="folder-guide-content">${desc}</div>
+    `;
+}
+
+async function loadFolderGuide(folderPath, folderName, folderLi) {
+    const guideBox = document.getElementById('folder-guide-root');
+    if (!guideBox) return;
+
+    closeAllFileDetails();
+    document.querySelectorAll('.tree .folder.active').forEach(el => el.classList.remove('active'));
+    folderLi.classList.add('active');
+    activeFolderPath = folderPath;
+
+    if (!currentRepoUrl) {
+        guideBox.className = 'folder-guide-box';
+        guideBox.innerHTML = '<span style="color:red">请先解析项目</span>';
+        return;
+    }
+
+    const fileCount = Array.isArray(currentCoreFiles)
+        ? currentCoreFiles.filter(f => f === folderPath || f.startsWith(folderPath + '/')).length
+        : null;
+
+    if (folderDetailCache[folderPath]) {
+        renderFolderGuide(folderPath, folderName, folderDetailCache[folderPath], fileCount);
+        guideBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return;
+    }
+
+    guideBox.className = 'folder-guide-box';
+    guideBox.innerHTML = `<span style="color:#2563eb">🤖 正在分析文件夹 <b>${folderName}</b> 的结构与职责...</span>`;
+    guideBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+    try {
+        const resp = await fetch(`${API_BASE}/file_info`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo_url: currentRepoUrl, filepath: folderPath })
+        });
+        const data = await resp.json();
+        if (activeFolderPath !== folderPath) return;
+        folderDetailCache[folderPath] = data;
+        renderFolderGuide(folderPath, folderName, data, fileCount);
+    } catch (e) {
+        if (activeFolderPath !== folderPath) return;
+        guideBox.innerHTML = `<span style="color:red">文件夹说明加载失败：${e.message}</span>`;
+    }
+}
+
+function renderFileDetail(box, filename, filepath, data) {
+    const sourceLabel = data.source === 'ai' ? '🤖 AI 智能概括'
+        : data.source === 'heuristic' ? '📋 结构化分析' : '';
+    box.innerHTML = `
+        <h5>📄 ${filename} ${sourceLabel ? `<span style="font-size:12px;color:#059669;font-weight:normal;">${sourceLabel}</span>` : ''}</h5>
+        <div class="file-detail-content">${data.description || '暂无文件功能说明'}</div>
+    `;
+}
+
+async function toggleFileInfo(filepath, filename, fileRow, detailBox) {
+    if (activeFileDetail && activeFileDetail.path === filepath && detailBox.classList.contains('open')) {
+        closeAllFileDetails();
+        return;
+    }
+
+    closeAllFileDetails();
+    clearActiveFolder();
+    fileRow.classList.add('active');
+    detailBox.classList.add('open');
+    activeFileDetail = { path: filepath, box: detailBox, row: fileRow };
+    detailBox.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+
+    if (!currentRepoUrl) {
+        detailBox.innerHTML = '<span style="color:red">请先解析项目</span>';
+        return;
+    }
+
+    if (fileDetailCache[filepath]) {
+        renderFileDetail(detailBox, filename, filepath, fileDetailCache[filepath]);
+        return;
+    }
+
+    detailBox.innerHTML = `<span style="color:#2563eb">🤖 正在概括 <b>${filename}</b>...</span>`;
+
+    try {
+        const resp = await fetch(`${API_BASE}/file_info`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo_url: currentRepoUrl, filepath })
+        });
+        const data = await resp.json();
+        if (activeFileDetail?.path !== filepath) return;
+        fileDetailCache[filepath] = data;
+        renderFileDetail(detailBox, filename, filepath, data);
+    } catch (e) {
+        if (activeFileDetail?.path !== filepath) return;
+        detailBox.innerHTML = `<span style="color:red">加载失败：${e.message}</span>`;
+    }
+}
+
+const RELATION_COLORS = { import: '#2563eb', include: '#059669' };
+const DEP_RELATIONS = new Set(['import', 'include']);
+const FOLDER_PALETTE = [
+    '#2563eb', '#059669', '#d97706', '#7c3aed', '#dc2626',
+    '#0891b2', '#ca8a04', '#be185d', '#4f46e5', '#0d9488',
+    '#ea580c', '#9333ea', '#16a34a', '#e11d48', '#0284c7'
+];
+let activeGraphController = null;
+
+function getLeafFolderKey(nodeId, nodeIds) {
+    const path = String(nodeId).replace(/\/$/, '');
+    const parts = path.split('/').filter(Boolean);
+    if (!parts.length) return '(root)';
+
+    const isDirNode = [...nodeIds].some(id => {
+        const other = String(id).replace(/\/$/, '');
+        return other !== path && other.startsWith(path + '/');
+    });
+
+    if (isDirNode) return path;
+    if (parts.length === 1) return '(root)';
+    return parts.slice(0, -1).join('/');
+}
+
+function buildFolderColorMap(nodes) {
+    const nodeIds = new Set(nodes.map(n => String(n.id)));
+    const folders = [...new Set(nodes.map(n => getLeafFolderKey(n.id, nodeIds)))].sort();
+    const map = new Map();
+    folders.forEach((folder, i) => {
+        map.set(folder, FOLDER_PALETTE[i % FOLDER_PALETTE.length]);
+    });
+    return map;
+}
+
+function updateFolderLegend(folderColorMap) {
+    const legend = document.getElementById('graph-folder-legend');
+    if (!legend) return;
+    const items = [...folderColorMap.entries()];
+    if (!items.length) {
+        legend.innerHTML = '<span>按最小文件夹分色</span>';
+        return;
+    }
+    legend.innerHTML = items.map(([folder, color]) =>
+        `<span><i style="background:${color}"></i>${folder}</span>`
+    ).join('') + '<span style="color:#94a3b8">— 同色=同一文件夹</span>';
+}
+
+function linkLineEndpoints(x1, y1, x2, y2, r1 = 10, r2 = 10) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+    const ux = dx / dist;
+    const uy = dy / dist;
+    return {
+        x1: x1 + ux * r1,
+        y1: y1 + uy * r1,
+        x2: x2 - ux * (r2 + 2),
+        y2: y2 - uy * (r2 + 2)
+    };
+}
+
+const SOURCE_FILE_EXTS = ['.java', '.py', '.c', '.cpp', '.hpp', '.cc', '.cxx', '.h'];
+
+function isSourceFilePath(path) {
+    if (typeof path !== 'string') return false;
+    const lower = path.trim().toLowerCase();
+    return SOURCE_FILE_EXTS.some(ext => lower.endsWith(ext));
+}
+
+function buildFallbackGraph(files) {
+    const nodes = [];
+    const ids = new Set();
+    (files || []).forEach(raw => {
+        if (typeof raw !== 'string') return;
+        const path = raw.trim();
+        if (!path || !isSourceFilePath(path)) return;
+        if (!ids.has(path)) {
+            nodes.push({ id: path, name: path.split('/').pop(), type: 'file' });
+            ids.add(path);
+        }
+    });
+    return { nodes, links: [] };
+}
+
+function resolveNodeId(ref, nodes) {
+    const r = String(ref || '').trim().replace(/\\/g, '/');
+    if (!r) return '';
+    const ids = nodes.map(n => String(n.id));
+    if (ids.includes(r)) return r;
+    const base = r.split('/').pop();
+    let pkgPath = '';
+    if (r.includes('.') && !r.includes('/')) {
+        if (r.endsWith('.java') || ids.some(id => id.endsWith(r.replace(/\./g, '/')))) {
+            pkgPath = r.replace(/\./g, '/') + (r.endsWith('.java') ? '' : '.java');
+        } else if (r.endsWith('.py') || ids.some(id => id.endsWith(r.replace(/\./g, '/') + '.py'))) {
+            pkgPath = r.replace(/\./g, '/') + (r.endsWith('.py') ? '' : '.py');
+        }
+    }
+    const matches = ids.filter(id => {
+        const norm = id.replace(/\\/g, '/');
+        return norm === r
+            || norm.endsWith('/' + r)
+            || norm.endsWith(r)
+            || norm.split('/').pop() === base
+            || (pkgPath && norm.endsWith(pkgPath));
+    });
+    return matches[0] || '';
+}
+
+function normalizeGraphData(graph) {
+    const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+    const rawLinks = Array.isArray(graph?.links) ? graph.links
+        : (Array.isArray(graph?.edges) ? graph.edges : []);
+    const nodes = rawNodes
+        .map((n, i) => {
+            const id = String(n?.id ?? n?.name ?? n?.label ?? `node-${i}`);
+            return {
+                id,
+                name: String(n?.name ?? n?.label ?? id.split('/').pop()),
+                type: 'file',
+                pagerank: n?.pagerank != null ? Number(n.pagerank) : undefined,
+                pagerank_rank: n?.pagerank_rank != null ? Number(n.pagerank_rank) : undefined,
+            };
+        })
+        .filter(n => isSourceFilePath(n.id));
+    const nodeIdSet = new Set(nodes.map(n => n.id));
+    const links = rawLinks.map(link => {
+        const source = typeof link?.source === 'object'
+            ? (link.source.id || link.source.name) : link?.source;
+        const target = typeof link?.target === 'object'
+            ? (link.target.id || link.target.name) : link?.target;
+        const relation = String(link?.relation || link?.type || link?.rel || 'import').toLowerCase();
+        if (!DEP_RELATIONS.has(relation)) return null;
+        const src = resolveNodeId(source, nodes);
+        const tgt = resolveNodeId(target, nodes);
+        if (!src || !tgt || src === tgt) return null;
+        return { source: src, target: tgt, relation };
+    }).filter(Boolean).filter(link => nodeIdSet.has(link.source) && nodeIdSet.has(link.target));
+    return { nodes, links };
+}
+
+function clientToSvg(svg, clientX, clientY) {
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const p = pt.matrixTransform(ctm.inverse());
+    return { x: p.x, y: p.y };
+}
+
+function setupGraphInteraction({ svg, viewport, positions, linkElements, container, tooltip, width, height, nodes, links }) {
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    let panning = false;
+    let draggingNode = null;
+    let panStart = null;
+
+    function svgScale() {
+        const rect = svg.getBoundingClientRect();
+        return {
+            x: rect.width ? width / rect.width : 1,
+            y: rect.height ? height / rect.height : 1
+        };
+    }
+
+    function applyTransform() {
+        viewport.setAttribute('transform', `translate(${panX},${panY}) scale(${scale})`);
+    }
+
+    function updateLinks() {
+        linkElements.forEach(({ line, source, target }) => {
+            const s = positions[source];
+            const t = positions[target];
+            if (!s || !t) return;
+            const ep = linkLineEndpoints(s.x, s.y, t.x, t.y, s.r || 10, t.r || 10);
+            line.setAttribute('x1', ep.x1);
+            line.setAttribute('y1', ep.y1);
+            line.setAttribute('x2', ep.x2);
+            line.setAttribute('y2', ep.y2);
+        });
+    }
+
+    function screenToLocal(clientX, clientY) {
+        const p = clientToSvg(svg, clientX, clientY);
+        return { x: (p.x - panX) / scale, y: (p.y - panY) / scale };
+    }
+
+    function zoomAtPoint(factor, rootX, rootY) {
+        const localX = (rootX - panX) / scale;
+        const localY = (rootY - panY) / scale;
+        const newScale = Math.min(4, Math.max(0.25, scale * factor));
+        panX = rootX - localX * newScale;
+        panY = rootY - localY * newScale;
+        scale = newScale;
+        applyTransform();
+    }
+
+    function onWheel(e) {
+        e.preventDefault();
+        const p = clientToSvg(svg, e.clientX, e.clientY);
+        zoomAtPoint(e.deltaY < 0 ? 1.12 : 0.88, p.x, p.y);
+    }
+
+    function onMouseDown(e) {
+        if (e.button !== 0) return;
+        const nodeG = e.target.closest('.graph-node');
+        if (nodeG) {
+            const id = nodeG.dataset.nodeId;
+            const pos = positions[id];
+            if (!pos) return;
+            const p = screenToLocal(e.clientX, e.clientY);
+            draggingNode = {
+                id, el: nodeG,
+                offsetX: p.x - pos.x,
+                offsetY: p.y - pos.y
+            };
+            nodeG.classList.add('dragging');
+            e.stopPropagation();
+            return;
+        }
+        panning = true;
+        panStart = { x: e.clientX, y: e.clientY, panX, panY };
+        svg.classList.add('panning');
+    }
+
+    function onMouseMove(e) {
+        if (draggingNode) {
+            const p = screenToLocal(e.clientX, e.clientY);
+            const pos = positions[draggingNode.id];
+            pos.x = p.x - draggingNode.offsetX;
+            pos.y = p.y - draggingNode.offsetY;
+            const circle = draggingNode.el.querySelector('circle');
+            const label = draggingNode.el.querySelector('text');
+            circle.setAttribute('cx', pos.x);
+            circle.setAttribute('cy', pos.y);
+            if (label) {
+                const r = parseFloat(circle.getAttribute('r') || '10');
+                label.setAttribute('x', pos.x);
+                label.setAttribute('y', pos.y + r + 12);
+            }
+            updateLinks();
+            if (tooltip.style.display === 'block') {
+                const rect = container.getBoundingClientRect();
+                tooltip.style.left = (e.clientX - rect.left + 12) + 'px';
+                tooltip.style.top = (e.clientY - rect.top + 12) + 'px';
+            }
+            return;
+        }
+        if (panning && panStart) {
+            const s = svgScale();
+            panX = panStart.panX + (e.clientX - panStart.x) * s.x;
+            panY = panStart.panY + (e.clientY - panStart.y) * s.y;
+            applyTransform();
+        }
+    }
+
+    function onMouseUp() {
+        if (draggingNode) {
+            draggingNode.el.classList.remove('dragging');
+            draggingNode = null;
+        }
+        panning = false;
+        panStart = null;
+        svg.classList.remove('panning');
+    }
+
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    svg.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+
+    applyTransform();
+
+    return {
+        zoomIn: () => zoomAtPoint(1.2, width / 2, height / 2),
+        zoomOut: () => zoomAtPoint(0.8, width / 2, height / 2),
+        reset: () => { scale = 1; panX = 0; panY = 0; applyTransform(); },
+        destroy: () => {
+            svg.removeEventListener('wheel', onWheel);
+            svg.removeEventListener('mousedown', onMouseDown);
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+        }
+    };
+}
+
+function buildVerifyHtml(verification) {
+    if (verification?.error) {
+        return `<div class="graph-verify-box warn">图谱异常：${escapeHtml(verification.error)}</div>`;
+    }
+    const total = verification?.source_files_total ?? verification?.java_files_total;
+    if (total == null) {
+        return `<div class="graph-verify-box warn">未获取依赖验证数据（请确认后端已启动：${API_BASE}）</div>`;
+    }
+    const deps = verification.total_deps_parsed ?? verification.total_imports_parsed ?? 0;
+    const fetched = verification.source_files_fetched ?? verification.java_files_fetched ?? 0;
+    const ok = verification.complete && deps >= 0;
+    const cls = ok ? 'ok' : 'warn';
+    const multi = verification.files_with_multiple_arrows || 0;
+    const failed = (verification.fetch_failed || []).length;
+    const langs = (verification.languages || []).join(' / ') || verification.primary_language || '多语言';
+    let html = `<div class="graph-verify-box ${cls}">`;
+    html += `✅ 语言：<b>${escapeHtml(langs)}</b> · 已扫描 <b>${fetched}/${total}</b> 个源码文件 · `;
+    html += `解析 <b>${deps}</b> 条依赖 · `;
+    html += `生成 <b>${verification.total_links}</b> 条箭头`;
+    if (multi > 0) html += ` · <b>${multi}</b> 个文件有<b>多条</b>入箭头`;
+    if (failed > 0) html += ` · <span style="color:#dc2626">${failed} 个文件源码拉取失败</span>`;
+    const prTop = verification.pagerank_top || [];
+    if (prTop.length) {
+        html += `<br>🏆 PageRank 核心文件：${prTop.slice(0, 3).map(p => `${p.name}(${p.score})`).join(' · ')}`;
+    }
+    html += '</div>';
+    return html;
+}
+
+function ensurePagerankRanks(nodes, links) {
+    const missing = nodes.some(n => !(Number(n.pagerank_rank) > 0));
+    if (!missing) return;
+    const scored = nodes.map(n => {
+        const id = String(n.id);
+        const inDeg = links.filter(l => l.source === id).length;
+        const outDeg = links.filter(l => l.target === id).length;
+        const score = n.pagerank != null ? Number(n.pagerank) : inDeg * 2 + outDeg;
+        return { n, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    scored.forEach((item, i) => {
+        if (!(Number(item.n.pagerank_rank) > 0)) item.n.pagerank_rank = i + 1;
+    });
+}
+
+function getNodeRadius(n, nodes, links) {
+    const total = nodes.length;
+    const rank = Number(n.pagerank_rank);
+    if (rank > 0 && total > 1) {
+        const t = (total - rank + 1) / total;
+        return 6 + Math.pow(t, 0.65) * 22;
+    }
+    const id = String(n.id);
+    const inDeg = links.filter(l => l.source === id).length;
+    const outDeg = links.filter(l => l.target === id).length;
+    const score = inDeg * 2 + outDeg;
+    const maxScore = Math.max(
+        ...nodes.map(x => {
+            const i = String(x.id);
+            return links.filter(l => l.source === i).length * 2
+                + links.filter(l => l.target === i).length;
+        }),
+        1
+    );
+    return 7 + (score / maxScore) * 16;
+}
+
+function placeNodesInArea(list, nodes, links, x0, y0, areaW, areaH) {
+    const pos = {};
+    const count = list.length;
+    if (!count) return pos;
+    const radii = list.map(id => {
+        const n = nodes.find(x => String(x.id) === id);
+        return getNodeRadius(n, nodes, links);
+    });
+    const maxR = Math.max(...radii, 10);
+    const gapX = maxR * 2 + 52;
+    const gapY = maxR * 2 + 44;
+    const cols = Math.max(1, Math.min(count, Math.floor(areaW / gapX)));
+    const rows = Math.ceil(count / cols);
+    const gridW = cols * gapX;
+    const gridH = rows * gapY;
+    const startX = x0 + Math.max(0, (areaW - gridW) / 2) + gapX / 2;
+    const startY = y0 + Math.max(0, (areaH - gridH) / 2) + gapY / 2;
+    list.forEach((id, i) => {
+        const n = nodes.find(x => String(x.id) === id);
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const r = getNodeRadius(n, nodes, links);
+        pos[id] = {
+            x: startX + col * gapX,
+            y: startY + row * gapY,
+            r,
+            node: n
+        };
+    });
+    return pos;
+}
+
+function layoutGraphGrid(nodes, width, height) {
+    const marginX = 48, marginY = 48;
+    return placeNodesInArea(
+        nodes.map(n => String(n.id)),
+        nodes,
+        [],
+        marginX,
+        marginY,
+        width - 2 * marginX,
+        height - 2 * marginY
+    );
+}
+
+function layoutGraphLayered(nodes, links, width, height) {
+    const ids = nodes.map(n => String(n.id));
+    const inAdj = {}, outAdj = {};
+    ids.forEach(id => { inAdj[id] = []; outAdj[id] = []; });
+    links.forEach(l => {
+        const s = String(l.source), t = String(l.target);
+        if (!outAdj[s] || !inAdj[t]) return;
+        outAdj[s].push(t);
+        inAdj[t].push(s);
+    });
+
+    const layer = {};
+    ids.forEach(id => { layer[id] = 0; });
+    for (let iter = 0; iter < ids.length; iter++) {
+        let changed = false;
+        links.forEach(l => {
+            const s = String(l.source), t = String(l.target);
+            const nl = (layer[s] || 0) + 1;
+            if (nl > (layer[t] || 0)) { layer[t] = nl; changed = true; }
+        });
+        if (!changed) break;
+    }
+
+    const byLayer = {};
+    ids.forEach(id => {
+        const l = layer[id] || 0;
+        if (!byLayer[l]) byLayer[l] = [];
+        byLayer[l].push(id);
+    });
+
+    const layerKeys = Object.keys(byLayer).sort((a, b) => Number(a) - Number(b));
+    const marginX = 48, marginY = 48;
+    const areaW = width - 2 * marginX;
+    const areaH = height - 2 * marginY;
+    const bandH = areaH / Math.max(layerKeys.length, 1);
+    const pos = {};
+
+    layerKeys.forEach((lk, idx) => {
+        const band = placeNodesInArea(
+            byLayer[lk],
+            nodes,
+            links,
+            marginX,
+            marginY + idx * bandH,
+            areaW,
+            bandH
+        );
+        Object.assign(pos, band);
+    });
+    return pos;
+}
+
+function layoutGraphDagre(nodes, links, width, height) {
+    const radii = nodes.map(n => getNodeRadius(n, nodes, links));
+    const maxR = Math.max(...radii, 12);
+    const g = new dagre.graphlib.Graph();
+    g.setGraph({
+        rankdir: 'TB',
+        align: 'UL',
+        ranker: 'network-simplex',
+        nodesep: Math.max(56, maxR * 2 + 36),
+        ranksep: Math.max(72, maxR * 2 + 44),
+        edgesep: 16,
+        marginx: 32,
+        marginy: 32
+    });
+    g.setDefaultEdgeLabel(() => ({}));
+
+    nodes.forEach(n => {
+        const id = String(n.id);
+        const r = getNodeRadius(n, nodes, links);
+        g.setNode(id, {
+            width: Math.max(r * 2 + 56, 80),
+            height: Math.max(r * 2 + 36, 52),
+            label: n.name
+        });
+    });
+    links.forEach(l => {
+        const s = String(l.source), t = String(l.target);
+        if (g.hasNode(s) && g.hasNode(t)) g.setEdge(s, t);
+    });
+
+    dagre.layout(g);
+
+    const pos = {};
+    g.nodes().forEach(id => {
+        const d = g.node(id);
+        const n = nodes.find(x => String(x.id) === id);
+        pos[id] = { x: d.x, y: d.y, r: getNodeRadius(n, nodes, links), node: n };
+    });
+    return pos;
+}
+
+function getLayoutBounds(positions) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    Object.values(positions).forEach(p => {
+        const r = p.r || 10;
+        minX = Math.min(minX, p.x - r - 36);
+        minY = Math.min(minY, p.y - r - 18);
+        maxX = Math.max(maxX, p.x + r + 36);
+        maxY = Math.max(maxY, p.y + r + 40);
+    });
+    if (!isFinite(minX)) {
+        return { minX: 0, minY: 0, maxX: 900, maxY: 520, width: 900, height: 520 };
+    }
+    return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+}
+
+function resolveNodeOverlaps(positions, gap = 16, maxIter = 200) {
+    const ids = Object.keys(positions);
+    for (let iter = 0; iter < maxIter; iter++) {
+        let moved = false;
+        for (let i = 0; i < ids.length; i++) {
+            for (let j = i + 1; j < ids.length; j++) {
+                const a = positions[ids[i]];
+                const b = positions[ids[j]];
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const dist = Math.hypot(dx, dy) || 0.001;
+                const minDist = (a.r || 10) + (b.r || 10) + gap;
+                if (dist < minDist) {
+                    const push = (minDist - dist) * 0.6;
+                    const ux = dx / dist;
+                    const uy = dy / dist;
+                    a.x -= ux * push;
+                    a.y -= uy * push;
+                    b.x += ux * push;
+                    b.y += uy * push;
+                    moved = true;
+                }
+            }
+        }
+        if (!moved) break;
+    }
+    return positions;
+}
+
+function finalizeLayoutPositions(positions, width, height = 520) {
+    resolveNodeOverlaps(positions, 14, 100);
+
+    const bounds = getLayoutBounds(positions);
+    const pad = 44;
+    const availW = width - pad * 2;
+    const availH = height - pad * 2;
+    const scale = Math.min(
+        availW / Math.max(bounds.width, 1),
+        availH / Math.max(bounds.height, 1),
+        1
+    );
+
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    Object.keys(positions).forEach(id => {
+        const p = positions[id];
+        p.x = width / 2 + (p.x - cx) * scale;
+        p.y = height / 2 + (p.y - cy) * scale;
+    });
+
+    resolveNodeOverlaps(positions, 8, 50);
+    return { positions, width, height };
+}
+
+function layoutGraph(nodes, links, width, height) {
+    nodes.forEach(n => { n.id = String(n.id); });
+    if (links.length > 0 && typeof dagre !== 'undefined') {
+        try { return layoutGraphDagre(nodes, links, width, height); }
+        catch (e) { console.warn('dagre layout failed', e); }
+    }
+    if (links.length > 0) return layoutGraphLayered(nodes, links, width, height);
+    return layoutGraphGrid(nodes, width, height);
+}
+
+function buildPerFileLinkMap(verification) {
+    const map = {};
+    (verification?.per_file || []).forEach(p => {
+        map[p.file] = { import_count: p.import_count, link_count: p.link_count, imports: p.imports || [] };
+    });
+    return map;
+}
+
+function renderKnowledgeGraph(graph, stats) {
+    const container = document.getElementById('knowledge-graph-root');
+    if (!container) return;
+
+    if (activeGraphController) {
+        activeGraphController.destroy();
+        activeGraphController = null;
+    }
+
+    let { nodes, links } = normalizeGraphData(graph);
+    const prTop = stats?.verification?.pagerank_top || [];
+    if (prTop.length) {
+        const prMap = {};
+        prTop.forEach(p => { prMap[p.file] = p; });
+        nodes.forEach(n => {
+            const p = prMap[n.id];
+            if (p) {
+                n.pagerank = p.score;
+                n.pagerank_rank = p.rank;
+            }
+        });
+    }
+    ensurePagerankRanks(nodes, links);
+
+    if (!nodes.length) {
+        container.innerHTML = '<p class="graph-loading">暂无图谱节点，请重新点击「一键解析」</p>';
+        return;
+    }
+
+    const width = container.clientWidth || 900;
+    const folderColorMap = buildFolderColorMap(nodes);
+    const nodeIds = new Set(nodes.map(n => String(n.id)));
+    const layoutMode = links.length > 0 && typeof dagre !== 'undefined' ? 'Dagre 横向分层' : (links.length ? '网格分层' : '网格');
+    const height = 520;
+    const { positions } = finalizeLayoutPositions(
+        layoutGraph(nodes, links, width, height),
+        width,
+        height
+    );
+    updateFolderLegend(folderColorMap);
+    const verification = stats?.verification || {};
+    const perFileMap = buildPerFileLinkMap(verification);
+
+    container.innerHTML = `
+        ${buildVerifyHtml(verification)}
+        <div class="graph-toolbar">
+            <button type="button" id="graph-zoom-in">＋ 放大</button>
+            <button type="button" id="graph-zoom-out">－ 缩小</button>
+            <button type="button" id="graph-reset">重置视图</button>
+            <span class="graph-hint">布局 ${layoutMode} · 连线 ${links.length} 条 · 可拖拽平移/滚轮缩放</span>
+        </div>
+        <div class="graph-svg-wrap">
+            <div class="graph-tooltip"></div>
+        </div>
+    `;
+
+    const svgWrap = container.querySelector('.graph-svg-wrap');
+    const tooltip = container.querySelector('.graph-tooltip');
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+
+    const defs = document.createElementNS(svgNS, 'defs');
+    Object.keys(RELATION_COLORS).forEach(rel => {
+        const marker = document.createElementNS(svgNS, 'marker');
+        marker.setAttribute('id', `arrow-${rel}`);
+        marker.setAttribute('viewBox', '0 0 10 10');
+        marker.setAttribute('markerUnits', 'userSpaceOnUse');
+        marker.setAttribute('markerWidth', '10');
+        marker.setAttribute('markerHeight', '10');
+        marker.setAttribute('refX', '9');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('orient', 'auto');
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('d', 'M0,0 L10,5 L0,10 Z');
+        path.setAttribute('fill', RELATION_COLORS[rel]);
+        marker.appendChild(path);
+        defs.appendChild(marker);
+    });
+    svg.appendChild(defs);
+
+    const viewport = document.createElementNS(svgNS, 'g');
+    viewport.setAttribute('class', 'graph-viewport');
+
+    const gLinks = document.createElementNS(svgNS, 'g');
+    const linkElements = [];
+    links.forEach(link => {
+        const s = positions[String(link.source)];
+        const t = positions[String(link.target)];
+        if (!s || !t) return;
+        const ep = linkLineEndpoints(s.x, s.y, t.x, t.y, s.r || 10, t.r || 10);
+        const line = document.createElementNS(svgNS, 'line');
+        const color = RELATION_COLORS[link.relation] || '#cbd5e1';
+        line.setAttribute('x1', ep.x1);
+        line.setAttribute('y1', ep.y1);
+        line.setAttribute('x2', ep.x2);
+        line.setAttribute('y2', ep.y2);
+        line.setAttribute('stroke', color);
+        line.setAttribute('stroke-width', '2');
+        line.setAttribute('marker-end', 'url(#arrow-import)');
+        line.setAttribute('opacity', '0.85');
+        gLinks.appendChild(line);
+        linkElements.push({ line, source: String(link.source), target: String(link.target) });
+    });
+    viewport.appendChild(gLinks);
+
+    const gNodes = document.createElementNS(svgNS, 'g');
+    nodes.forEach(n => {
+        const p = positions[String(n.id)];
+        if (!p) return;
+        const g = document.createElementNS(svgNS, 'g');
+        g.classList.add('graph-node');
+        g.dataset.nodeId = String(n.id);
+
+        const nodeR = p.r || getNodeRadius(n, nodes, links);
+        p.r = nodeR;
+        const circle = document.createElementNS(svgNS, 'circle');
+        circle.setAttribute('cx', p.x);
+        circle.setAttribute('cy', p.y);
+        circle.setAttribute('r', String(nodeR));
+        const folderKey = getLeafFolderKey(n.id, nodeIds);
+        const nodeColor = folderColorMap.get(folderKey) || FOLDER_PALETTE[0];
+        circle.setAttribute('fill', nodeColor);
+        circle.setAttribute('stroke', '#fff');
+        circle.setAttribute('stroke-width', '2');
+
+        const label = document.createElementNS(svgNS, 'text');
+        label.setAttribute('x', p.x);
+        label.setAttribute('y', p.y + nodeR + 12);
+        label.setAttribute('text-anchor', 'middle');
+        label.setAttribute('class', 'graph-node-label');
+        const name = (n.name || n.id || '').toString();
+        const fullPath = String(n.id);
+        label.textContent = name.length > 14 ? name.slice(0, 12) + '…' : name;
+
+        g.appendChild(circle);
+        if (n.pagerank_rank && n.pagerank_rank <= 3) {
+            const badgeName = name.length > 20 ? name.slice(0, 18) + '…' : name;
+            const badge = document.createElementNS(svgNS, 'text');
+            badge.setAttribute('x', p.x);
+            badge.setAttribute('y', p.y - nodeR - 4);
+            badge.setAttribute('text-anchor', 'middle');
+            badge.setAttribute('fill', '#dc2626');
+            badge.setAttribute('font-size', '11');
+            badge.textContent = `#${n.pagerank_rank} ${badgeName}`;
+            const badgeTitle = document.createElementNS(svgNS, 'title');
+            badgeTitle.textContent = fullPath;
+            badge.appendChild(badgeTitle);
+            g.appendChild(badge);
+        }
+        g.appendChild(label);
+        const inLinks = links.filter(l => l.target === fullPath);
+        const outLinks = links.filter(l => l.source === fullPath);
+        const pf = perFileMap[fullPath];
+        g.addEventListener('mouseenter', (e) => {
+            tooltip.style.display = 'block';
+            let tip = `<b>${fullPath}</b><br>文件夹：${folderKey}`;
+            if (pf) {
+                tip += `<br>依赖数：${pf.import_count} · 入箭头：${pf.link_count}`;
+                if (pf.imports.length) {
+                    tip += `<br>依赖：${pf.imports.slice(0, 5).map(i => String(i).split(/[./]/).pop()).join('、')}`;
+                    if (pf.imports.length > 5) tip += '…';
+                }
+            } else {
+                tip += `<br>入箭头：${inLinks.length} · 出箭头：${outLinks.length}`;
+            }
+            if (n.pagerank != null) {
+                tip += `<br>PageRank：${n.pagerank}（排名 #${n.pagerank_rank || '-'}）`;
+            }
+            tooltip.innerHTML = tip;
+            const rect = svgWrap.getBoundingClientRect();
+            tooltip.style.left = (e.clientX - rect.left + 12) + 'px';
+            tooltip.style.top = (e.clientY - rect.top + 12) + 'px';
+        });
+        g.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
+        gNodes.appendChild(g);
+    });
+    viewport.appendChild(gNodes);
+    svg.appendChild(viewport);
+    svgWrap.appendChild(svg);
+
+    activeGraphController = setupGraphInteraction({
+        svg, viewport, positions, linkElements, container: svgWrap, tooltip, width, height, nodes, links
+    });
+
+    document.getElementById('graph-zoom-in')?.addEventListener('click', () => activeGraphController?.zoomIn());
+    document.getElementById('graph-zoom-out')?.addEventListener('click', () => activeGraphController?.zoomOut());
+    document.getElementById('graph-reset')?.addEventListener('click', () => activeGraphController?.reset());
+}
+
+function escapeHtml(text) {
+    return String(text ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function formatSourceWithLineNumbers(code) {
+    const lines = String(code ?? '').split('\n');
+    return lines.map((line, i) =>
+        `<span class="ln">${i + 1}</span>${escapeHtml(line)}`
+    ).join('\n');
+}
+
+function setTop3CoreLoading() {
+    const root = document.getElementById('top3-core-root');
+    if (!root) return;
+    root.innerHTML = '<p class="graph-loading">🏆 正在拉取 PageRank Top3 核心文件源码并生成逐行解释（约 30~60 秒）...</p>';
+}
+
+function renderTop3Core(top3Core, stats) {
+    const root = document.getElementById('top3-core-root');
+    if (!root) return;
+
+    let items = Array.isArray(top3Core) ? top3Core : [];
+    if (!items.length && Array.isArray(stats?.top3_core)) {
+        items = stats.top3_core;
+    }
+    const prMap = {};
+    (stats?.verification?.pagerank_top || []).forEach(p => { prMap[p.file] = p; });
+
+    if (!items.length) {
+        root.innerHTML = '<p class="top3-core-empty">暂无 Top3 核心代码（需 Java/Python/C/C++ 源码且成功生成知识图谱）</p>';
+        return;
+    }
+
+    const cards = items.map((item, idx) => {
+        const path = item.file_path || item.file || '';
+        const name = item.file_name || path.split('/').pop() || `文件${idx + 1}`;
+        const source = item.source_code ?? item.source ?? '';
+        const explanation = item.explanation ?? item.explain ?? '';
+        const displayExplanation = explanation.trim()
+            ? explanation
+            : '⏳ 等待生成解释…';
+        const pr = prMap[path];
+        const scoreHtml = pr
+            ? `<span class="top3-core-score">PageRank：${pr.score}</span>`
+            : (item._pagerank != null ? `<span class="top3-core-score">PageRank：${item._pagerank}</span>` : '');
+
+        return `
+            <div class="top3-core-card">
+                <div class="top3-core-head">
+                    <span class="top3-core-rank">#${idx + 1}</span>
+                    <span class="top3-core-path"><b>${escapeHtml(name)}</b> · ${escapeHtml(path)}</span>
+                    ${scoreHtml}
+                </div>
+                <div class="top3-core-body">
+                    <div class="top3-core-panel">
+                        <h5>📄 源码</h5>
+                        <pre class="top3-core-code">${formatSourceWithLineNumbers(source)}</pre>
+                    </div>
+                    <div class="top3-core-panel">
+                        <h5>🤖 逐行解释</h5>
+                        <pre class="top3-core-explain">${escapeHtml(displayExplanation)}</pre>
+                    </div>
+                </div>
+            </div>`;
+    }).join('');
+
+    root.innerHTML = `
+        <h4>🏆 核心代码文件（PageRank Top 3）</h4>
+        <p class="top3-core-hint">基于知识图谱依赖分析，展示被引用最多的核心文件源码及 AI 逐行解释</p>
+        ${cards}
+    `;
+}
+
+function isTop3ExplanationPending(text) {
+    const exp = (text || '').trim();
+    return !exp || exp === '暂无解释';
+}
+
+function needsTop3Explain(items) {
+    return items.some(i => {
+        const exp = (i.explanation || '').trim();
+        return !exp || exp.includes('加载中') || exp.includes('⏳');
+    });
+}
+
+function hasRealTop3Source(items) {
+    return items.some(i => {
+        const s = (i.source_code || '').trim();
+        return s.length > 20
+            && !s.startsWith('// 无法') && !s.startsWith('# 无法')
+            && !s.startsWith('// 处理') && !s.startsWith('# 处理')
+            && !s.includes('后端未返回')
+            && !s.includes('AI 解释失败');
+    });
+}
+
+async function loadTop3CoreAsync(pagerankTop, partialStats, existingItems) {
+    const root = document.getElementById('top3-core-root');
+    if (!root || !currentRepoUrl || !pagerankTop?.length) return;
+
+    let waitSec = 0;
+    root.innerHTML = `
+        <p class="graph-loading" id="top3-load-tip">
+            🏆 正在拉取 Top3 核心文件源码…<br>
+            <span id="top3-wait-sec" style="font-size:14px;color:#94a3b8">已等待 0 秒</span>
+        </p>`;
+    const timer = setInterval(() => {
+        waitSec += 1;
+        const secEl = document.getElementById('top3-wait-sec');
+        if (secEl) secEl.textContent = `已等待 ${waitSec} 秒`;
+    }, 1000);
+
+    const basePayload = {
+        repo_url: currentRepoUrl,
+        files: currentCoreFiles,
+        pagerank_top: pagerankTop.slice(0, 8)
+    };
+
+    const fetchTop3 = async (body, timeoutMs = 120000) => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const resp = await fetch(`${API_BASE}/core_top3`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: controller.signal
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok && !data.top3_core?.length) {
+                throw new Error(data.error || data.detail || `HTTP ${resp.status}`);
+            }
+            return data;
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    };
+
+    try {
+        const tip = () => document.getElementById('top3-load-tip');
+
+        // 阶段 1：只拉源码（快），先展示
+        let data = await fetchTop3({ ...basePayload, with_explanation: false }, 120000);
+        let items = Array.isArray(data.top3_core) ? data.top3_core : [];
+        if (!items.length) {
+            throw new Error(data.error || '未能获取 Top3 源码');
+        }
+        items = items.map(item => ({
+            ...item,
+            explanation: isTop3ExplanationPending(item.explanation)
+                ? '⏳ 等待生成解释…'
+                : (item.explanation || '⏳ 等待生成解释…')
+        }));
+        renderTop3Core(items, partialStats || { verification: { pagerank_top: pagerankTop } });
+
+        // 阶段 2：逐文件 AI 解释（避免一次请求卡死）
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            const name = item.file_name || item.file_path?.split('/').pop() || `#${i + 1}`;
+            if (tip()) {
+                tip().innerHTML = `
+                    🤖 正在解释 <b>${escapeHtml(name)}</b>（${i + 1}/${items.length}）…<br>
+                    <span id="top3-wait-sec" style="font-size:14px;color:#94a3b8">已等待 ${waitSec} 秒</span>`;
+            }
+            try {
+                const explainData = await fetchTop3({
+                    repo_url: currentRepoUrl,
+                    files: currentCoreFiles,
+                    pagerank_top: pagerankTop.slice(0, 8),
+                    file_path: item.file_path,
+                    with_explanation: true
+                }, 210000);
+                const explained = explainData.top3_core?.[0];
+                if (explained) {
+                    const exp = (explained.explanation || '').trim();
+                    items[i] = {
+                        ...item,
+                        source_code: explained.source_code || item.source_code,
+                        explanation: exp || `❌ 未生成解释${explainData.error ? '：' + explainData.error : ''}`
+                    };
+                    renderTop3Core(items, partialStats || { verification: { pagerank_top: pagerankTop } });
+                } else {
+                    items[i] = { ...item, explanation: `❌ ${explainData.error || '解释接口无返回'}` };
+                    renderTop3Core(items, partialStats || { verification: { pagerank_top: pagerankTop } });
+                }
+            } catch (e) {
+                const msg = e.name === 'AbortError' ? '解释超时' : (e.message || '解释失败');
+                items[i] = { ...item, explanation: `❌ ${msg}` };
+                renderTop3Core(items, partialStats || { verification: { pagerank_top: pagerankTop } });
+            }
+        }
+    } catch (e) {
+        const msg = e.name === 'AbortError' ? '请求超时，请稍后重试' : e.message;
+        if (existingItems?.length && hasRealTop3Source(existingItems)) {
+            renderTop3Core(existingItems, partialStats);
+            root.insertAdjacentHTML('beforeend', `<p class="top3-core-empty" style="margin-top:8px">Top3 加载失败：${escapeHtml(String(msg))}</p>`);
+        } else {
+            root.innerHTML = `<p class="top3-core-empty">Top3 加载失败：${escapeHtml(String(msg))}<br><small>请确认后端 ${API_BASE} 已启动且含 /core_top3 接口</small></p>`;
+        }
+    } finally {
+        clearInterval(timer);
+    }
+}
+
+function finishGraphAndTop3(graph, stats, errMsg) {
+    renderKnowledgeGraph(graph, stats);
+    const prTop = stats?.verification?.pagerank_top || [];
+    lastPagerankTop = prTop;
+    if (prTop.length) {
+        loadTop3CoreAsync(prTop, stats);
+        loadDevSpecAsync(prTop);
+    } else {
+        renderTop3Core([]);
+        loadDevSpecAsync([]);
+    }
+    setTimeout(() => loadBeginnerTasksAsync(), 3000);
+    if (errMsg) appendGraphError(errMsg);
+}
+
+function appendGraphError(msg) {
+    const container = document.getElementById('knowledge-graph-root');
+    const toolbar = container?.querySelector('.graph-toolbar');
+    if (!toolbar || !msg) return;
+    const err = document.createElement('span');
+    err.style.cssText = 'color:#dc2626;font-size:13px';
+    err.textContent = '连线加载失败：' + msg;
+    toolbar.appendChild(err);
+}
+
+async function loadProjectGraph() {
+    const container = document.getElementById('knowledge-graph-root');
+    if (!container || !currentRepoUrl) return;
+
+    setTop3CoreLoading();
+
+    const files = Array.isArray(currentCoreFiles) ? currentCoreFiles.filter(f => typeof f === 'string' && f.trim()) : [];
+    let waitSec = 0;
+    container.innerHTML = `
+        <p id="graph-load-tip" class="graph-loading">
+            🕸️ 正在解析多语言依赖图谱（Java import / Python import / C·C++ include，通常 30~60 秒）<br>
+            <span id="graph-wait-sec" style="font-size:14px;color:#94a3b8">已等待 0 秒</span>
+        </p>`;
+    const timer = setInterval(() => {
+        waitSec += 1;
+        const secEl = document.getElementById('graph-wait-sec');
+        if (!secEl) return;
+        let extra = '';
+        if (waitSec >= 30) extra = '（较慢，可能在等 GitHub API 或 AI 兜底）';
+        else if (waitSec >= 8) extra = '（文件较多，请稍候）';
+        secEl.textContent = `已等待 ${waitSec} 秒 ${extra}`;
+    }, 1000);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 300000);
+
+    try {
+        const resp = await fetch(`${API_BASE}/project_graph`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo_url: currentRepoUrl, files }),
+            signal: controller.signal
+        });
+        const data = await resp.json();
+        const graph = data.graph;
+        const errMsg = data.error || data.detail || data.message;
+
+        if (!resp.ok) {
+            if (resp.status === 404) {
+                throw new Error(`接口不存在(404)：请启动后端并访问 ${API_BASE}/`);
+            }
+            if (graph?.nodes?.length) {
+                finishGraphAndTop3(graph, data.stats || { verification: { error: errMsg } }, errMsg || `HTTP ${resp.status}`);
+                return;
+            }
+            throw new Error(errMsg || `HTTP ${resp.status}`);
+        }
+
+        if (graph?.nodes?.length) {
+            finishGraphAndTop3(graph, data.stats, errMsg);
+        } else if (!files.length) {
+            container.innerHTML = '<p class="graph-loading">暂无图谱节点，请重新点击「一键解析」</p>';
+            renderTop3Core([]);
+            setTimeout(() => loadBeginnerTasksAsync(), 1000);
+        } else {
+            finishGraphAndTop3(
+                buildFallbackGraph(files),
+                data.stats || { verification: { error: errMsg || '图谱无节点' } },
+                errMsg
+            );
+        }
+    } catch (e) {
+        const msg = e.name === 'AbortError'
+            ? '请求超时（300秒），已显示文件节点。Top3 解释可能未完成，请稍后重试'
+            : (e.message || '网络请求失败，请确认后端已启动');
+        if (files.length) {
+            renderKnowledgeGraph(buildFallbackGraph(files), { verification: { error: msg } });
+            renderTop3Core([]);
+            appendGraphError(msg);
+            setTimeout(() => loadBeginnerTasksAsync(), 1000);
+        } else {
+            container.innerHTML = `<p class="graph-loading" style="color:red">图谱加载失败：${msg}</p>`;
+            renderTop3Core([]);
+            setTimeout(() => loadBeginnerTasksAsync(), 1000);
+        }
+    } finally {
+        clearInterval(timer);
+        clearTimeout(timeoutId);
+    }
+}
+
+function renderBeginnerTasks(text, loading) {
+    const el = document.getElementById('beginner-tasks-content');
+    if (!el) return;
+    el.className = 'contrib-content' + (loading ? ' loading' : '');
+    el.textContent = text || '暂无推荐任务';
+}
+
+async function loadBeginnerTasksAsync() {
+    if (!currentRepoUrl) return;
+    const btn = document.getElementById('beginner-tasks-refresh-btn');
+    if (btn) btn.disabled = true;
+    renderBeginnerTasks('正在 AI 筛选适合新手的贡献任务...', true);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 120000);
+
+    try {
+        const resp = await fetch(`${API_BASE}/beginner_tasks`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo_url: currentRepoUrl }),
+            signal: controller.signal
+        });
+        const data = await resp.json();
+        if (!resp.ok && !data.beginner_tasks) {
+            throw new Error(data.error || `HTTP ${resp.status}`);
+        }
+        renderBeginnerTasks(data.beginner_tasks);
+    } catch (e) {
+        const msg = e.name === 'AbortError' ? '分析超时（120秒），请重试' : e.message;
+        renderBeginnerTasks('入门任务分析失败：' + msg);
+    } finally {
+        clearTimeout(timeoutId);
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function refreshBeginnerTasks() {
+    await loadBeginnerTasksAsync();
+}
+
+function switchDevSpecTab(tab) {
+    document.querySelectorAll('.dev-spec-tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    document.getElementById('dev-flow-panel').classList.toggle('active', tab === 'flow');
+    document.getElementById('dev-spec-panel').classList.toggle('active', tab === 'spec');
+}
+
+function renderDevSpecContent(devFlow, codeSpec, loading) {
+    const flowEl = document.getElementById('dev-flow-content');
+    const specEl = document.getElementById('dev-spec-content');
+    if (!flowEl || !specEl) return;
+    flowEl.className = 'dev-spec-content' + (loading ? ' loading' : '');
+    specEl.className = 'dev-spec-content' + (loading ? ' loading' : '');
+    flowEl.textContent = devFlow || '暂无开发流程内容';
+    specEl.textContent = codeSpec || '暂无代码规范内容';
+}
+
+async function loadDevSpecAsync(pagerankTop) {
+    if (devSpecLoading || !currentRepoUrl) return;
+    devSpecLoading = true;
+    renderDevSpecContent('正在分析开发流程，请稍候...', '正在分析代码规范，请稍候...', true);
+    const btn = document.getElementById('dev-spec-refresh-btn');
+    if (btn) btn.disabled = true;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 300000);
+
+    try {
+        const resp = await fetch(`${API_BASE}/dev_spec`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                repo_url: currentRepoUrl,
+                files: currentCoreFiles,
+                pagerank_top: (pagerankTop || lastPagerankTop).slice(0, 8)
+            }),
+            signal: controller.signal
+        });
+        const data = await resp.json();
+        if (!resp.ok && !data.dev_flow) {
+            throw new Error(data.error || `HTTP ${resp.status}`);
+        }
+        renderDevSpecContent(data.dev_flow, data.code_spec);
+        if ((data.dev_flow || '').includes('失败') && (data.code_spec || '').includes('失败')) {
+            console.warn('dev_spec AI error', data);
+        }
+    } catch (e) {
+        const msg = e.name === 'AbortError'
+            ? '分析超时（300秒），请点击「重新分析」重试'
+            : e.message;
+        renderDevSpecContent('开发流程分析失败：' + msg, '代码规范分析失败：' + msg);
+    } finally {
+        clearTimeout(timeoutId);
+        devSpecLoading = false;
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function refreshDevSpec() {
+    if (!currentRepoUrl) {
+        renderDevSpecContent('请先一键解析项目', '请先一键解析项目');
+        return;
+    }
+    await loadDevSpecAsync(lastPagerankTop.length ? lastPagerankTop : []);
+}
+
+async function startAnalyze() {
+    const url = document.getElementById('giturl').value.trim();
+    const btn = document.querySelector('.wrap button');
+    const loadtip = document.getElementById('loadtip');
+    const resBox = document.getElementById('result');
+
+    if (!url) {
+        resBox.innerHTML = "<span style='color:red'>请输入GitHub完整链接</span>";
+        return;
+    }
+
+    btn.disabled = true;
+    loadtip.style.display = 'block';
+    loadtip.textContent = '正在解析项目数据，请等待……';
+    resBox.innerHTML = '';
+
+    const controller = new AbortController();
+    const analyzeStart = Date.now();
+    const analyzeTimer = setInterval(() => {
+        const sec = Math.floor((Date.now() - analyzeStart) / 1000);
+        loadtip.textContent = `正在解析项目数据（已等待 ${sec} 秒）…`;
+    }, 1000);
+    const analyzeTimeoutId = setTimeout(() => controller.abort(), 120000);
+
+    try {
+        const resp = await fetch(`${API_BASE}/analyze`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url }),
+            signal: controller.signal
+        });
+        const data = await resp.json();
+        if (!resp.ok && !data.error) {
+            throw new Error(`请求失败 (HTTP ${resp.status})`);
+        }
+        if (data.error) throw new Error(data.error);
+
+        const cleanReadme = data.readme
+            ? data.readme.replace(/!\[.*?\]\(.*?\)/g, '')
+            : 'No README found.';
+        const treeData = normalizeTreeData(data);
+        currentRepoUrl = normalizeRepoUrl(url);
+        currentCoreFiles = Array.isArray(data.core_files) ? data.core_files.filter(f => typeof f === 'string' && f.trim()) : [];
+        if (!currentCoreFiles.length) {
+            currentCoreFiles = collectFilePaths(treeData);
+        }
+        activeFileDetail = null;
+        activeFolderPath = null;
+        Object.keys(fileDetailCache).forEach(k => delete fileDetailCache[k]);
+        Object.keys(folderDetailCache).forEach(k => delete folderDetailCache[k]);
+
+        resBox.innerHTML = `
+            <p>📦 项目作者：${escapeHtml(data.owner || '')}</p>
+            <p>📁 项目名称：${escapeHtml(data.repo || '')}</p>
+            <div style="margin:10px 0; padding:10px; border:1px solid #eee; border-radius:4px;">
+                <h4>📖 README：</h4>
+                <pre style="white-space: pre-wrap; word-wrap: break-word;">${escapeHtml(cleanReadme)}</pre>
+            </div>
+            <div class="graph-box">
+                <h4>🕸️ 项目知识图谱</h4>
+                <div id="knowledge-graph-root"><p class="graph-loading">正在生成知识图谱...</p></div>
+                <div class="graph-legend" id="graph-folder-legend">
+                    <span>Dagre 层次布局 · 仅展示 Java/Python/C/C++ 源码 · 节点大小=PageRank · 按文件夹分色</span>
+                </div>
+            </div>
+            <div class="top3-core-box" id="top3-core-root">
+                <p class="graph-loading">🏆 等待知识图谱加载完成后展示 Top3 核心代码...</p>
+            </div>
+            <div class="core-tree-box">
+                <h4>📂 核心源码文件：</h4>
+                <div id="folder-guide-root" class="folder-guide-box empty">
+                    <p style="margin:0;">点击树中 📂 文件夹，查看该模块的定位与结构说明</p>
+                </div>
+                <p style="font-size:15px;color:#666;margin:6px 0;">📂 文件夹 → 上方显示模块说明 · 📄 文件 → 点击下方展开功能说明</p>
+                <div id="core-tree-root"></div>
+            </div>
+            <div class="ai-box">
+                <h4>🤖 AI 粘贴代码解释</h4>
+                <p style="font-size:16px;color:#666;margin:8px 0;">在下方粘贴需要理解的源码，AI 将逐行解释（与 Top3 核心代码独立）</p>
+                <div class="ai-input-wrap">
+                    <textarea id="paste-code" placeholder="在此粘贴 Java / Python / C / C++ 源码..."></textarea>
+                    <div class="ai-question-row">
+                        <input id="question" placeholder="可选：补充说明，如「重点解释 login 方法」" onkeydown="if(event.key==='Enter')askQuestion()">
+                        <button class="ai-btn" id="askbtn" onclick="askQuestion()">解释代码</button>
+                    </div>
+                </div>
+                <div id="answer">粘贴代码后点击「解释代码」</div>
+            </div>
+            <div class="dev-spec-box">
+                <div class="dev-spec-header">
+                    <h4>📋 开发流程与代码规范</h4>
+                    <button class="dev-spec-refresh-btn" id="dev-spec-refresh-btn" onclick="refreshDevSpec()">重新分析</button>
+                </div>
+                <p style="font-size:15px;color:#666;margin:0 0 10px;">基于 README、文件结构与 Top3 核心代码，AI 分析项目开发流程与编码规范</p>
+                <div class="dev-spec-tabs">
+                    <button type="button" class="dev-spec-tab active" data-tab="flow" onclick="switchDevSpecTab('flow')">🚀 开发流程</button>
+                    <button type="button" class="dev-spec-tab" data-tab="spec" onclick="switchDevSpecTab('spec')">📐 代码规范</button>
+                </div>
+                <div id="dev-flow-panel" class="dev-spec-panel active">
+                    <div id="dev-flow-content" class="dev-spec-content loading">等待知识图谱加载后自动分析...</div>
+                </div>
+                <div id="dev-spec-panel" class="dev-spec-panel">
+                    <div id="dev-spec-content" class="dev-spec-content loading">等待知识图谱加载后自动分析...</div>
+                </div>
+            </div>
+            <div class="contrib-box">
+                <div class="contrib-header">
+                    <h4>🎯 新手入门贡献任务</h4>
+                    <button class="contrib-refresh-btn" id="beginner-tasks-refresh-btn" onclick="refreshBeginnerTasks()">重新分析</button>
+                </div>
+                <p style="font-size:15px;color:#666;margin:0 0 10px;">AI 根据 Issue 内容筛选 10~30 分钟可完成的入门任务，不依赖标签</p>
+                <div id="beginner-tasks-content" class="contrib-content loading">正在 AI 筛选适合新手的贡献任务...</div>
+            </div>
+        `;
+
+        const treeRoot = document.getElementById('core-tree-root');
+        const treeEl = createTreeElement(treeData);
+        if (treeEl) {
+            treeRoot.appendChild(treeEl);
+        } else {
+            treeRoot.textContent = '暂无核心源码文件';
+        }
+        loadProjectGraph();
+    } catch (e) {
+        const msg = e.name === 'AbortError'
+            ? '解析超时（120秒），请确认后端已启动并重试'
+            : e.message;
+        resBox.innerHTML = `<span style="color:red">解析失败：${escapeHtml(msg)}</span>`;
+    } finally {
+        clearTimeout(analyzeTimeoutId);
+        clearInterval(analyzeTimer);
+        btn.disabled = false;
+        loadtip.style.display = 'none';
+        loadtip.textContent = '正在解析项目数据，请等待……';
+    }
+}
+
+async function askQuestion() {
+    const code = document.getElementById('paste-code').value.trim();
+    const q = document.getElementById('question').value.trim();
+    const answerEl = document.getElementById('answer');
+    const askBtn = document.getElementById('askbtn');
+
+    if (!code) {
+        answerEl.textContent = '请先在代码框粘贴需要解释的源码';
+        return;
+    }
+
+    askBtn.disabled = true;
+    answerEl.className = 'loading';
+    let waitSec = 0;
+    answerEl.textContent = '🤔 AI 正在解释代码（大段代码可能需要 1~3 分钟）… 已等待 0 秒';
+    const timer = setInterval(() => {
+        waitSec += 1;
+        if (answerEl.className === 'loading') {
+            answerEl.textContent = `🤔 AI 正在解释代码… 已等待 ${waitSec} 秒`;
+        }
+    }, 1000);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 210000);
+
+    try {
+        const resp = await fetch(`${API_BASE}/ask`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, question: q || '请解释以下代码的核心逻辑' }),
+            signal: controller.signal
+        });
+        const data = await resp.json();
+        answerEl.className = '';
+        if (data.error && !data.answer) {
+            answerEl.textContent = data.error;
+        } else {
+            answerEl.textContent = data.answer || '未获取到解释，请确认 AI 配置正确';
+        }
+    } catch (e) {
+        answerEl.className = '';
+        answerEl.textContent = e.name === 'AbortError'
+            ? '解释超时（210秒）。请缩短粘贴代码，只贴核心函数后重试。'
+            : ('解释失败：' + e.message);
+    } finally {
+        clearTimeout(timeoutId);
+        clearInterval(timer);
+        askBtn.disabled = false;
+    }
+}
+</script>
+</body>
+</html>

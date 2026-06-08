@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: github-analyzer
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /
+    envVars:
+      - key: AI_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.siliconflow.cn/v1/chat/completions
+      - key: AI_MODEL
+        value: nex-agi/Nex-N2-Pro
+      - key: AI_READ_TIMEOUT
+        value: "180"
+      - key: DEV_SPEC_MAX_TOKENS
+        value: "8192"

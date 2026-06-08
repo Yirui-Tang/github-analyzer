@@ -1,0 +1,11 @@
+github_backend/.env
+.env
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+.venv/
+venv/
+*.log
+.cursor/
+terminals/
